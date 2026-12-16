@@ -365,6 +365,15 @@ def main() -> None:
         server_engine.dispose()
 
 
+
+def run_database_loader():
+    """Entry point used by main.py to execute the MySQL loading stage."""
+    main()
+
+
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s"
+    )
     main()
