@@ -1,18 +1,17 @@
+
 """
 main.py
 -------
-Master ETL orchestrator for the Bank Statement vs Invoice Reconciliation
-project.
+Master ETL orchestrator for Bank Statement vs Invoice Reconciliation.
 
 Execution order:
-    1. Ingest source files
-    2. Clean and validate invoices and bank transactions
-    3. Load clean records into MySQL
+    1. Source ingestion
+    2. Data cleaning and validation
+    3. Invoice-bank reconciliation
+    4. MySQL database loading
 
-Run from the project root:
+Run:
     python main.py
-or:
-    python -m main
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ LOGGER = logging.getLogger("etl_pipeline")
 
 
 def configure_logging() -> None:
-    """Configure console and file logging once for the master pipeline."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
     LOGGER.setLevel(logging.INFO)
@@ -47,8 +45,7 @@ def configure_logging() -> None:
     console_handler.setFormatter(formatter)
 
     file_handler = logging.FileHandler(
-        LOG_FILE,
-        encoding="utf-8"
+        LOG_FILE, encoding="utf-8"
     )
     file_handler.setFormatter(formatter)
 
@@ -57,7 +54,6 @@ def configure_logging() -> None:
 
 
 def log_stage_result(stage_name: str, result: Any) -> None:
-    """Log useful counts from a module result without assuming its exact type."""
     if result is None:
         return
 
@@ -67,7 +63,10 @@ def log_stage_result(stage_name: str, result: Any) -> None:
                 value, (str, bytes, dict)
             ):
                 try:
-                    LOGGER.info("%s | %s rows: %s", stage_name, key, len(value))
+                    LOGGER.info(
+                        "%s | %s rows: %s",
+                        stage_name, key, len(value)
+                    )
                 except TypeError:
                     pass
 
@@ -75,21 +74,27 @@ def log_stage_result(stage_name: str, result: Any) -> None:
         if isinstance(summary, dict):
             for key, value in summary.items():
                 if isinstance(value, (str, int, float, bool)):
-                    LOGGER.info("%s | %s: %s", stage_name, key, value)
+                    LOGGER.info(
+                        "%s | %s: %s", stage_name, key, value
+                    )
 
     elif hasattr(result, "summary"):
         summary = getattr(result, "summary")
         if isinstance(summary, dict):
             for key, value in summary.items():
                 if isinstance(value, (str, int, float, bool)):
-                    LOGGER.info("%s | %s: %s", stage_name, key, value)
+                    LOGGER.info(
+                        "%s | %s: %s", stage_name, key, value
+                    )
 
+
+# ==========================================================
+# STAGE 1 - INGESTION
+# ==========================================================
 
 def run_ingestion_stage() -> Any:
-    """Run source extraction using the public entry point in src/ingest.py."""
     from src import ingest
 
-    # This project exposes extract_all_data() as its ingestion entry point.
     runner = getattr(ingest, "extract_all_data", None)
 
     if not callable(runner):
@@ -98,7 +103,7 @@ def run_ingestion_stage() -> Any:
         )
 
     LOGGER.info("=" * 68)
-    LOGGER.info("STAGE 1/3 - SOURCE INGESTION")
+    LOGGER.info("STAGE 1/4 - SOURCE INGESTION")
     LOGGER.info("=" * 68)
 
     result = runner()
@@ -108,77 +113,154 @@ def run_ingestion_stage() -> Any:
     return result
 
 
+# ==========================================================
+# STAGE 2 - CLEANING
+# ==========================================================
+
 def run_cleaning_stage() -> Any:
-    """Run invoice and bank transaction cleaning using src/clean.py."""
     from src import clean
 
     runner = getattr(clean, "run_cleaning_pipeline", None)
+
     if not callable(runner):
         runner = getattr(clean, "run_cleaning", None)
 
     if not callable(runner):
         raise AttributeError(
-            "src/clean.py must expose run_cleaning_pipeline() "
-            "or run_cleaning()."
+            "src/clean.py must expose "
+            "run_cleaning_pipeline() or run_cleaning()."
         )
 
     LOGGER.info("=" * 68)
-    LOGGER.info("STAGE 2/3 - DATA CLEANING AND VALIDATION")
+    LOGGER.info("STAGE 2/4 - DATA CLEANING AND VALIDATION")
     LOGGER.info("=" * 68)
 
     result = runner()
     log_stage_result("CLEANING", result)
 
-    # Confirm that the two output files expected by database_loader exist.
     processed_dir = PROJECT_ROOT / "data" / "processed"
-    expected_files = (
+
+    expected_files = [
         processed_dir / "clean_invoices.csv",
         processed_dir / "clean_bank_transactions.csv",
-    )
+    ]
 
-    missing_files = [str(path) for path in expected_files if not path.is_file()]
-    if missing_files:
+    missing = [
+        str(path) for path in expected_files
+        if not path.is_file()
+    ]
+
+    if missing:
         raise FileNotFoundError(
-            "Cleaning stage did not create the CSV file(s) required by "
-            "database_loader.py: " + ", ".join(missing_files)
+            "Cleaning stage did not generate: "
+            + ", ".join(missing)
         )
 
     LOGGER.info("Both cleaned datasets are present.")
     return result
 
 
-def run_database_stage() -> Any:
-    """Create/verify MySQL tables and load the cleaned datasets."""
-    from src import database_loader
+# ==========================================================
+# STAGE 3 - RECONCILIATION
+# ==========================================================
 
-    runner = getattr(database_loader, "run_database_loader", None)
+def run_reconciliation_stage() -> Any:
+    from src import reconciliation
+
+    runner = getattr(reconciliation, "run_reconciliation", None)
+
     if not callable(runner):
         raise AttributeError(
-            "src/database_loader.py must expose run_database_loader()."
+            "src/reconciliation.py must expose "
+            "run_reconciliation()."
         )
 
     LOGGER.info("=" * 68)
-    LOGGER.info("STAGE 3/3 - MYSQL DATABASE LOAD")
+    LOGGER.info("STAGE 3/4 - INVOICE-BANK RECONCILIATION")
     LOGGER.info("=" * 68)
 
     result = runner()
+
+    log_stage_result("RECONCILIATION", result)
+
+    reconciliation_dir = (
+        PROJECT_ROOT / "data" / "reconciliation"
+    )
+
+    expected_files = [
+        reconciliation_dir / "reconciliation_results.csv",
+        reconciliation_dir / "unmatched_bank_credits.csv",
+        reconciliation_dir / "reconciliation_exceptions.csv",
+    ]
+
+    missing = [
+        str(path) for path in expected_files
+        if not path.is_file()
+    ]
+
+    if missing:
+        raise FileNotFoundError(
+            "Reconciliation stage did not generate: "
+            + ", ".join(missing)
+        )
+
+    LOGGER.info(
+        "All three reconciliation output files are present."
+    )
+
+    LOGGER.info("Invoice-bank reconciliation completed.")
+    return result
+
+
+# ==========================================================
+# STAGE 4 - MYSQL DATABASE LOAD
+# ==========================================================
+
+def run_database_stage() -> Any:
+    from src import database_loader
+
+    runner = getattr(
+        database_loader, "run_database_loader", None
+    )
+
+    if not callable(runner):
+        raise AttributeError(
+            "src/database_loader.py must expose "
+            "run_database_loader()."
+        )
+
+    LOGGER.info("=" * 68)
+    LOGGER.info("STAGE 4/4 - MYSQL DATABASE LOAD")
+    LOGGER.info("=" * 68)
+
+    result = runner()
+
+    log_stage_result("DATABASE LOAD", result)
+
     LOGGER.info("MySQL database load completed.")
     return result
 
 
+# ==========================================================
+# MASTER ETL ORCHESTRATOR
+# ==========================================================
+
 def run_etl_pipeline() -> int:
-    """Run all ETL stages in order; stop immediately if a stage fails."""
+
     configure_logging()
     pipeline_started = time.perf_counter()
 
     LOGGER.info("#" * 68)
-    LOGGER.info("BANK STATEMENT VS INVOICE RECONCILIATION - ETL PIPELINE")
+    LOGGER.info(
+        "BANK STATEMENT VS INVOICE RECONCILIATION - ETL PIPELINE"
+    )
     LOGGER.info("Project root: %s", PROJECT_ROOT)
     LOGGER.info("#" * 68)
 
     stages = [
         ("INGESTION", run_ingestion_stage),
         ("CLEANING", run_cleaning_stage),
+        ("RECONCILIATION", run_reconciliation_stage),
         ("DATABASE LOAD", run_database_stage),
     ]
 
@@ -186,31 +268,46 @@ def run_etl_pipeline() -> int:
 
     try:
         for stage_name, stage_function in stages:
+
             stage_started = time.perf_counter()
 
             LOGGER.info("Starting %s stage.", stage_name)
+
             stage_function()
 
             elapsed = time.perf_counter() - stage_started
+
             completed.append(stage_name)
+
             LOGGER.info(
                 "%s stage completed in %.2f seconds.",
                 stage_name,
                 elapsed,
             )
 
-        total_elapsed = time.perf_counter() - pipeline_started
+        total_elapsed = (
+            time.perf_counter() - pipeline_started
+        )
 
         LOGGER.info("#" * 68)
         LOGGER.info("ETL PIPELINE COMPLETED SUCCESSFULLY")
-        LOGGER.info("Completed stages: %s", " -> ".join(completed))
-        LOGGER.info("Total duration: %.2f seconds", total_elapsed)
+        LOGGER.info(
+            "Completed stages: %s",
+            " -> ".join(completed)
+        )
+        LOGGER.info(
+            "Total duration: %.2f seconds",
+            total_elapsed
+        )
         LOGGER.info("Pipeline log: %s", LOG_FILE)
         LOGGER.info("#" * 68)
 
         print("\n========== ETL PIPELINE SUMMARY ==========")
         print("Status: SUCCESS")
-        print("Stages: Ingestion -> Cleaning -> MySQL Load")
+        print(
+            "Stages: Ingestion -> Cleaning -> "
+            "Reconciliation -> MySQL Load"
+        )
         print(f"Duration: {total_elapsed:.2f} seconds")
         print(f"Log file: {LOG_FILE}")
         print("==========================================")
@@ -218,13 +315,17 @@ def run_etl_pipeline() -> int:
         return 0
 
     except Exception:
+
         LOGGER.exception(
             "ETL PIPELINE FAILED. Later stages were not executed."
         )
+
         print(
-            "\nETL pipeline failed. Check the error above and the log file:"
+            "\nETL pipeline failed. Check the error above "
+            "and the log file:"
         )
         print(LOG_FILE)
+
         return 1
 
 
