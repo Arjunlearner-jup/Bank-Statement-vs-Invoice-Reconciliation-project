@@ -1,0 +1,6 @@
+pandas
+numpy
+SQLAlchemy
+PyMySQL
+fpdf2
+openpyxl
