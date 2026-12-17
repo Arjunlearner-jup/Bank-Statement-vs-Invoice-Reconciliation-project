@@ -241,6 +241,40 @@ def run_database_stage() -> Any:
     return result
 
 
+
+# ==========================================================
+# STAGE 5 - POWER BI PBIP GENERATION
+# ==========================================================
+
+def run_powerbi_stage() -> Any:
+    from src import scaffold_pbip
+
+    runner = getattr(scaffold_pbip, "run_scaffold_pbip", None)
+
+    if not callable(runner):
+        raise AttributeError(
+            "src/scaffold_pbip.py must expose run_scaffold_pbip()."
+        )
+
+    LOGGER.info("=" * 68)
+    LOGGER.info("STAGE 5/5 - POWER BI PBIP GENERATION")
+    LOGGER.info("=" * 68)
+
+    result = runner()
+
+    log_stage_result("POWER BI PBIP GENERATION", result)
+
+    if isinstance(result, dict):
+        pbip_file = result.get("pbip_file")
+        if pbip_file is not None and not Path(pbip_file).is_file():
+            raise FileNotFoundError(
+                f"PBIP generator reported a file that does not exist: {pbip_file}"
+            )
+
+    LOGGER.info("Power BI PBIP generation completed.")
+    return result
+
+
 # ==========================================================
 # MASTER ETL ORCHESTRATOR
 # ==========================================================
@@ -262,6 +296,7 @@ def run_etl_pipeline() -> int:
         ("CLEANING", run_cleaning_stage),
         ("RECONCILIATION", run_reconciliation_stage),
         ("DATABASE LOAD", run_database_stage),
+        ("POWER BI PBIP GENERATION", run_powerbi_stage),
     ]
 
     completed = []
@@ -305,8 +340,8 @@ def run_etl_pipeline() -> int:
         print("\n========== ETL PIPELINE SUMMARY ==========")
         print("Status: SUCCESS")
         print(
-            "Stages: Ingestion -> Cleaning -> "
-            "Reconciliation -> MySQL Load"
+            "Stages: Ingestion -> Cleaning -> Reconciliation -> "
+            "MySQL Load -> Power BI PBIP Generation"
         )
         print(f"Duration: {total_elapsed:.2f} seconds")
         print(f"Log file: {LOG_FILE}")
